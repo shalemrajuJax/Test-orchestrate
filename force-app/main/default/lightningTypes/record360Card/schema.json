@@ -1,0 +1,5 @@
+{
+  "title" : "Record 360 Card",
+  "description" : "One Account, Contact, Opportunity or Case with its related records, or every matching record with its details",
+  "lightning:type" : "@apexClassType/c__Record360CardService$Record360Card"
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <agentAccesses>
+        <agentName>Information_Agent</agentName>
+        <enabled>true</enabled>
+    </agentAccesses>
+    <classAccesses>
+        <apexClass>Record360CardService</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
+    <description>Lets users run the Information Agent result card action: access to the Information Agent employee agent and the Record360CardService Apex class. Grants no object or field access; users still see only the records and fields their own access allows.</description>
+    <hasActivationRequired>false</hasActivationRequired>
+    <label>APP - Information Agent</label>
+</PermissionSet>
