@@ -1,0 +1,138 @@
+<!--
+    record360CardRenderer: Information Agent result card.
+    Main record: linked name and a grid of its details (Website opens the site in a new tab). Then one table per section
+    (related records, first 4 rows then "Show more"); when several match, one block per match with its details. Fixed columns per object.
+-->
+<template>
+    <!-- Message only: nothing found, nothing given, or an error -->
+    <template lwc:if={isMessageOnly}>
+        <div class="slds-box slds-box_x-small slds-theme_shade">
+            <p>{message}</p>
+        </div>
+    </template>
+
+    <template lwc:else>
+        <article class="slds-card slds-card_boundary">
+            <!-- Main record header and details -->
+            <template lwc:if={hasMainRecord}>
+                <div class="slds-card__header slds-grid">
+                    <header class="slds-media slds-media_center slds-has-flexi-truncate">
+                        <div class="slds-media__figure">
+                            <lightning-icon icon-name={mainIcon} size="small" alternative-text={objectLabel}></lightning-icon>
+                        </div>
+                        <div class="slds-media__body">
+                            <p class="slds-text-title">{objectLabel}</p>
+                            <h2 class="slds-card__header-title">
+                                <a href={mainRecord.url} data-record-id={mainRecord.recordId} onclick={handleOpenRecord}
+                                    aria-label={mainRecord.name}>{mainRecord.name}</a>
+                            </h2>
+                        </div>
+                    </header>
+                </div>
+                <div class="slds-card__body slds-card__body_inner">
+                    <dl class="slds-grid slds-wrap">
+                        <template for:each={details} for:item="detail">
+                            <div key={detail.key} class="slds-col slds-size_1-of-2 slds-var-p-bottom_x-small">
+                                <dt class="slds-text-title">{detail.label}</dt>
+                                <dd class="slds-text-body_regular">
+                                    <template lwc:if={detail.isLink}>
+                                        <a href={detail.href} target="_blank" rel="noopener noreferrer"
+                                            aria-label={detail.linkAriaLabel}>{detail.value}</a>
+                                    </template>
+                                    <template lwc:else>{detail.value}</template>
+                                </dd>
+                            </div>
+                        </template>
+                    </dl>
+                </div>
+            </template>
+
+            <!-- Several matches: one block per match, its linked name and all its details -->
+            <template lwc:if={hasMatches}>
+                <div class="slds-card__header slds-grid">
+                    <header class="slds-media slds-media_center slds-has-flexi-truncate">
+                        <div class="slds-media__figure">
+                            <lightning-icon icon-name={mainIcon} size="small" alternative-text={objectLabel}></lightning-icon>
+                        </div>
+                        <h2 class="slds-media__body slds-card__header-title">{matchesHeading}</h2>
+                    </header>
+                </div>
+                <template for:each={matches} for:item="match">
+                    <div key={match.key} class="slds-card__body slds-card__body_inner">
+                        <div class="slds-box slds-box_x-small">
+                            <h3 class="slds-text-heading_small slds-var-m-bottom_x-small">
+                                <a href={match.url} data-record-id={match.recordId} onclick={handleOpenRecord}
+                                    aria-label={match.name}>{match.name}</a>
+                            </h3>
+                            <dl class="slds-grid slds-wrap">
+                                <template for:each={match.details} for:item="detail">
+                                    <div key={detail.key} class="slds-col slds-size_1-of-2 slds-var-p-bottom_x-small">
+                                        <dt class="slds-text-title">{detail.label}</dt>
+                                        <dd class="slds-text-body_regular">
+                                    <template lwc:if={detail.isLink}>
+                                        <a href={detail.href} target="_blank" rel="noopener noreferrer"
+                                            aria-label={detail.linkAriaLabel}>{detail.value}</a>
+                                    </template>
+                                    <template lwc:else>{detail.value}</template>
+                                </dd>
+                                    </div>
+                                </template>
+                            </dl>
+                        </div>
+                    </div>
+                </template>
+            </template>
+
+            <!-- One table per section -->
+            <template for:each={sections} for:item="section">
+                <div key={section.key} class="slds-card__body slds-card__body_inner slds-var-p-top_small">
+                    <div class="slds-media slds-media_center slds-var-m-bottom_x-small">
+                        <div class="slds-media__figure">
+                            <lightning-icon icon-name={section.icon} size="x-small" alternative-text={section.title}></lightning-icon>
+                        </div>
+                        <h3 class="slds-media__body slds-text-heading_small">{section.heading}</h3>
+                    </div>
+                    <template lwc:if={section.isEmpty}>
+                        <p class="slds-text-color_weak">None you can see.</p>
+                    </template>
+                    <template lwc:else>
+                        <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_striped"
+                            aria-label={section.heading}>
+                            <thead>
+                                <tr class="slds-line-height_reset">
+                                    <th scope="col"><div class="slds-truncate" title={section.nameColumn}>{section.nameColumn}</div></th>
+                                    <template for:each={section.valueColumns} for:item="column">
+                                        <th key={column.key} scope="col"><div class="slds-truncate" title={column.label}>{column.label}</div></th>
+                                    </template>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={section.rows} for:item="row">
+                                    <tr key={row.key}>
+                                        <th scope="row">
+                                            <a href={row.url} data-record-id={row.recordId} onclick={handleOpenRecord}
+                                                aria-label={row.name}>{row.name}</a>
+                                        </th>
+                                        <template for:each={row.cells} for:item="cell">
+                                            <td key={cell.key} data-label={cell.label}>
+                                                <div class="slds-cell-wrap">{cell.value}</div>
+                                            </td>
+                                        </template>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <!-- More than 4 rows: show the first 4, the rest on "Show more" -->
+                        <template lwc:if={section.hasMoreRows}>
+                            <div class="slds-var-p-top_x-small">
+                                <lightning-button variant="base" label={section.toggleLabel}
+                                    aria-label={section.toggleAriaLabel} aria-expanded={section.isExpanded}
+                                    data-section-key={section.key} onclick={handleToggleRows}></lightning-button>
+                            </div>
+                        </template>
+                    </template>
+                </div>
+            </template>
+        </article>
+    </template>
+</template>

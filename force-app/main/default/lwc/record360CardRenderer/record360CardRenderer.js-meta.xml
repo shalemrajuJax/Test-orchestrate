@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>68.0</apiVersion>
+    <isExposed>true</isExposed>
+    <masterLabel>Record 360 Card Renderer</masterLabel>
+    <description>Draws the Information Agent result card: the main record with its details and one fixed-column table per related object, or one table of matching records. Every record name links to its record.</description>
+    <targets>
+        <target>lightning__AgentforceOutput</target>
+    </targets>
+    <targetConfigs>
+        <targetConfig targets="lightning__AgentforceOutput">
+            <sourceType name="c__record360Card" />
+        </targetConfig>
+    </targetConfigs>
+</LightningComponentBundle>

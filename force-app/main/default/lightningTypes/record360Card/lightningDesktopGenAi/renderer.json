@@ -1,0 +1,9 @@
+{
+  "renderer" : {
+    "componentOverrides" : {
+      "$" : {
+        "definition" : "c/record360CardRenderer"
+      }
+    }
+  }
+}
