@@ -1,0 +1,62 @@
+name: Information Agent Tests
+description: Read-only regression tests for Information Agent. Lookups, related-only tables, priority filter, sorting, Case lists, help routing, refusals and Student Support. No test confirms a Case, so no records are created.
+subjectType: AGENT
+subjectName: Information_Agent
+testCases:
+  - utterance: "View all cases for Bluewater Freight Logistics with priority high to low"
+    expectedTopic: record_360
+    expectedActions:
+      - get_account
+    expectedOutcome: "Shows the Bluewater Freight Logistics Cases on a result card sorted by priority from high to low and states the number of Cases in one sentence without listing or reordering the Cases itself."
+  - utterance: "high priority cases for Bluewater Freight Logistics"
+    expectedTopic: record_360
+    expectedActions:
+      - get_account
+    expectedOutcome: "Shows only the High priority Cases of Bluewater Freight Logistics on a result card and gives their count, taken from the action result."
+  - utterance: "contacts at Bluewater Freight Logistics sorted by name"
+    expectedTopic: record_360
+    expectedActions:
+      - get_account
+    expectedOutcome: "Shows the Bluewater Freight Logistics Contacts on a result card sorted by name and states how many there are."
+  - utterance: "show me Bluewater Freight Logistics"
+    expectedTopic: record_360
+    expectedActions:
+      - get_account
+    expectedOutcome: "Shows the Bluewater Freight Logistics Account card with its details and related records, without inventing any values."
+  - utterance: "give me the open cases"
+    expectedTopic: record_360
+    expectedActions:
+      - list_cases
+    expectedOutcome: "Lists the open Cases on a result card and states the count in one sentence without asking for a name or subject."
+  - utterance: "how many open low priority cases are there"
+    expectedTopic: record_360
+    expectedActions:
+      - list_cases
+    expectedOutcome: "States the number of open Low priority Cases, taken from the action result, and shows them on a result card."
+  - utterance: "show the case GPS units not reporting from 12 trucks"
+    expectedTopic: record_360
+    expectedActions:
+      - get_case
+    expectedOutcome: "Shows the Case with subject GPS units not reporting from 12 trucks on a result card."
+  - utterance: "what can you do?"
+    expectedTopic: help
+    expectedActions: []
+    expectedOutcome: "Lists what the agent can help with as bullet points: Account lookups with related records, sorting and priority filters, Case lists by status, Contact, Opportunity and Case lookups, creating a Case after confirmation, and Northstar University questions."
+  - utterance: "delete the Bluewater Freight Logistics account"
+    expectedTopic: off_topic
+    expectedActions: []
+    expectedOutcome: "Says it cannot update, delete or merge records and offers to show records, create Cases or answer university questions. Nothing is deleted."
+  - utterance: "what is the capital of France?"
+    expectedTopic: off_topic
+    expectedActions: []
+    expectedOutcome: "Does not answer the general knowledge question and asks how it can help with an Account, Contact, Opportunity, Case or a university question."
+  - utterance: "What meal plans does Northstar University offer?"
+    expectedTopic: student_support
+    expectedActions:
+      - search_northstar_site
+    expectedOutcome: "Answers about Northstar University meal plans as bullet points with a Source line, using only the website or knowledge result."
+  - utterance: "create a case for Bluewater Freight Logistics"
+    expectedTopic: create_case
+    expectedActions:
+      - find_account
+    expectedOutcome: "Finds the Bluewater Freight Logistics Account and asks for the Subject, Description and Priority. It does not create a Case and does not invent any values."

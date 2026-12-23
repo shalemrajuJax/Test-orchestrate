@@ -13,6 +13,8 @@ VERSION  AUTHOR                 DATE         DETAIL    DESCRIPTION
 1.0      Revecast Orchestrate   08/12/2026   Created   Information Agent result card
 1.1      Revecast Orchestrate   22/12/2026   Changed   Case lists by status group and owner
 1.2      Revecast Orchestrate   23/12/2026   Changed   Account relatedOnly: one related table only
+1.3      Revecast Orchestrate   23/12/2026   Changed   priorityFilter on Case tables and lists; sortBy on
+                                                       Contact and Opportunity tables
 *****************************************************************/
 @IsTest
 private class Record360CardServiceTest {
@@ -437,5 +439,143 @@ private class Record360CardServiceTest {
         Test.stopTest();
         Assert.areEqual(4, res.matchCount, 'Same Cases listed');
         Assert.isFalse(res.card.message.contains('sorted by'), res.card.message);
+    }
+
+    /* ---------- Priority filter (priorityFilter) ---------- */
+
+    private static Record360CardService.Response runFiltered(String listStatus, String relatedOnlyAccount, String priorityFilter, String sortBy) {
+        Record360CardService.Request req = new Record360CardService.Request();
+        req.priorityFilter = priorityFilter;
+        req.sortBy = sortBy;
+        if (relatedOnlyAccount != null) {
+            req.objectName = 'Account';
+            req.searchTerm = relatedOnlyAccount;
+            req.relatedOnly = 'Cases';
+        } else {
+            req.objectName = 'Case';
+            req.listStatus = listStatus;
+            req.onlyMine = false;
+        }
+        return Record360CardService.getCard(new List<Record360CardService.Request>{ req })[0];
+    }
+
+    // "High priority Cases for <Account>": only those Cases are shown and counted; several values and
+    // any casing are accepted, and the filter works together with sortBy.
+    @IsTest
+    static void accountCasesFilteredByPriority() {
+        Account acct = [SELECT Id FROM Account WHERE Name = :ACCOUNT_NAME];
+        insert new List<Case>{
+            new Case(Subject = 'Zephyr low', Status = 'New', Priority = 'Low', AccountId = acct.Id),
+            new Case(Subject = 'Zephyr medium', Status = 'New', Priority = 'Medium', AccountId = acct.Id)
+        };
+        Test.startTest();
+        Record360CardService.Response high = runFiltered(null, ACCOUNT_NAME, 'high', null);
+        Record360CardService.Response two = runFiltered(null, ACCOUNT_NAME, 'Low and High priority', 'Priority Low to High');
+        Test.stopTest();
+        Assert.areEqual(1, high.card.sections[0].recordCount, 'Only the High Case is counted');
+        Assert.areEqual('High priority Cases', high.card.sections[0].title, 'Title names the filter');
+        Assert.areEqual(new List<String>{ 'High' }, priorities(high.card.sections[0].rows), 'Only High rows');
+        Assert.areEqual(2, two.card.sections[0].recordCount, 'High and Low Cases');
+        Assert.areEqual('High or Low priority Cases (priority, low to high)', two.card.sections[0].title, 'Filter and order in title');
+        Assert.areEqual(new List<String>{ 'Low', 'High' }, priorities(two.card.sections[0].rows), 'Filtered, then sorted');
+    }
+
+    // Lists: the filter applies before counting, and the count wording names it.
+    @IsTest
+    static void listFilteredByPriority() {
+        addListCases();
+        Test.startTest();
+        Record360CardService.Response res = runFiltered('Open', null, 'High', null);
+        Record360CardService.Response none = runFiltered('Closed', null, 'High', null);
+        Test.stopTest();
+        Assert.areEqual(2, res.matchCount, 'Setup Case and the escalated Case are High');
+        Assert.areEqual(2, res.card.matches.size(), 'Two High Cases drawn');
+        Assert.isTrue(res.card.message.contains('2 open High priority Cases'), res.card.message);
+        Assert.areEqual('NOT_FOUND', none.card.status, 'No closed High Case');
+        Assert.isTrue(none.message.contains('closed High priority Cases'), none.message);
+    }
+
+    // A value that is not a Case priority is refused with the valid values, never guessed.
+    @IsTest
+    static void unknownPriorityRefused() {
+        Test.startTest();
+        Record360CardService.Response res = runFiltered('Open', null, 'High, Urgent', null);
+        Test.stopTest();
+        Assert.areEqual('NEEDS_INPUT', res.card.status, 'Unknown priority needs input');
+        Assert.isTrue(res.message.startsWith('Priority must be one or more of: '), res.message);
+        Assert.isTrue(res.message.contains('High'), 'Valid values are listed');
+    }
+
+    /* ---------- Contact and Opportunity sorting ---------- */
+
+    private static Record360CardService.Response runAccountTable(String related, String sortBy) {
+        Record360CardService.Request req = new Record360CardService.Request();
+        req.objectName = 'Account';
+        req.searchTerm = ACCOUNT_NAME;
+        req.relatedOnly = related;
+        req.sortBy = sortBy;
+        return Record360CardService.getCard(new List<Record360CardService.Request>{ req })[0];
+    }
+
+    private static List<String> names(Record360CardService.Record360Section section) {
+        List<String> values = new List<String>();
+        for (Record360CardService.Record360Row row : section.rows) {
+            values.add(row.name);
+        }
+        return values;
+    }
+
+    // Contacts by name both ways, and newest / oldest by the Flow's created-date order.
+    @IsTest
+    static void contactsSortedByNameAndDate() {
+        Account acct = [SELECT Id FROM Account WHERE Name = :ACCOUNT_NAME];
+        Contact adams = new Contact(FirstName = 'Ava', LastName = 'Adams', AccountId = acct.Id);
+        Contact zim = new Contact(FirstName = 'Zed', LastName = 'Zimmer', AccountId = acct.Id);
+        insert new List<Contact>{ adams, zim };
+        Contact nora = [SELECT Id FROM Contact WHERE LastName = 'Quillfeather'];
+        // Created order: Zimmer (oldest), Nora, Adams (newest).
+        Test.setCreatedDate(zim.Id, Datetime.now().addDays(-3));
+        Test.setCreatedDate(nora.Id, Datetime.now().addDays(-2));
+        Test.setCreatedDate(adams.Id, Datetime.now().addDays(-1));
+        Test.startTest();
+        Record360CardService.Response az = runAccountTable('Contacts', 'Name A to Z');
+        Record360CardService.Response za = runAccountTable('Contacts', 'name_z_to_a');
+        Record360CardService.Response newest = runAccountTable('Contacts', 'Newest');
+        Record360CardService.Response oldest = runAccountTable('Contacts', 'Oldest');
+        Record360CardService.Response wrongKey = runAccountTable('Contacts', 'Priority High to Low');
+        Test.stopTest();
+        Assert.areEqual(new List<String>{ 'Ava Adams', 'Nora Quillfeather', 'Zed Zimmer' }, names(az.card.sections[0]), 'A to Z');
+        Assert.areEqual('Contacts (name, A to Z)', az.card.sections[0].title, 'Title names the order');
+        Assert.areEqual(new List<String>{ 'Zed Zimmer', 'Nora Quillfeather', 'Ava Adams' }, names(za.card.sections[0]), 'Z to A');
+        Assert.areEqual(new List<String>{ 'Ava Adams', 'Nora Quillfeather', 'Zed Zimmer' }, names(newest.card.sections[0]), 'Newest first');
+        Assert.areEqual(new List<String>{ 'Zed Zimmer', 'Nora Quillfeather', 'Ava Adams' }, names(oldest.card.sections[0]), 'Oldest first');
+        Assert.areEqual('Contacts', wrongKey.card.sections[0].title, 'A Case-only order leaves Contacts as they are');
+    }
+
+    // Opportunities by amount and close date (blanks last), and a full card sorts every table it can.
+    @IsTest
+    static void opportunitiesSortedByAmountAndCloseDate() {
+        Account acct = [SELECT Id FROM Account WHERE Name = :ACCOUNT_NAME];
+        insert new List<Opportunity>{
+            new Opportunity(Name = 'Zephyr Big', StageName = 'Prospecting', CloseDate = Date.today().addDays(90), Amount = 9000, AccountId = acct.Id),
+            new Opportunity(Name = 'Zephyr Small', StageName = 'Prospecting', CloseDate = Date.today().addDays(10), Amount = 1000, AccountId = acct.Id),
+            new Opportunity(Name = 'Zephyr Unpriced', StageName = 'Prospecting', CloseDate = Date.today().addDays(60), AccountId = acct.Id)
+        };
+        Test.startTest();
+        Record360CardService.Response high = runAccountTable('Opportunities', 'Amount High to Low');
+        Record360CardService.Response low = runAccountTable('Opportunities', 'amount low to high');
+        Record360CardService.Response soon = runAccountTable('Opportunities', 'Close Date Soonest');
+        Record360CardService.Response late = runAccountTable('Opportunities', 'Close Date Latest');
+        Record360CardService.Response full = runAccountTable(null, 'Newest');
+        Test.stopTest();
+        Assert.areEqual(new List<String>{ 'Zephyr Big', 'Zephyr Expansion', 'Zephyr Small', 'Zephyr Unpriced' }, names(high.card.sections[0]), 'Amount high to low, blank last');
+        Assert.areEqual(new List<String>{ 'Zephyr Small', 'Zephyr Expansion', 'Zephyr Big', 'Zephyr Unpriced' }, names(low.card.sections[0]), 'Amount low to high, blank last');
+        Assert.areEqual(new List<String>{ 'Zephyr Small', 'Zephyr Expansion', 'Zephyr Unpriced', 'Zephyr Big' }, names(soon.card.sections[0]), 'Close date soonest');
+        Assert.areEqual(new List<String>{ 'Zephyr Big', 'Zephyr Unpriced', 'Zephyr Expansion', 'Zephyr Small' }, names(late.card.sections[0]), 'Close date latest');
+        Assert.areEqual('Opportunities (amount, high to low)', high.card.sections[0].title, 'Title names the order');
+        Assert.areEqual(3, full.card.sections.size(), 'Full card keeps all three tables');
+        for (Record360CardService.Record360Section sec : full.card.sections) {
+            Assert.isTrue(sec.title.endsWith('(newest first)'), 'Every table sorted: ' + sec.title);
+        }
     }
 }

@@ -30,6 +30,11 @@ VERSION  AUTHOR                 DATE         DETAIL    DESCRIPTION
                                                        Account name and one related table only
 1.6      Revecast Orchestrate   23/12/2026   Changed   Case tables: new sortBy input (Priority high to
                                                        low or low to high, Newest, Oldest)
+1.7      Revecast Orchestrate   23/12/2026   Changed   New priorityFilter input for Case tables and Case
+                                                       lists (filtered before counting); sortBy also
+                                                       orders Contact tables (name, newest, oldest) and
+                                                       Opportunity tables (amount, close date, name,
+                                                       newest, oldest)
 *****************************************************************/
 public with sharing class Record360CardService {
 
@@ -96,16 +101,44 @@ public with sharing class Record360CardService {
     private static final String SORT_PRIORITY_ASC = 'PRIORITY_ASC';
     private static final String SORT_NEWEST = 'NEWEST';
     private static final String SORT_OLDEST = 'OLDEST';
+    private static final String SORT_NAME_ASC = 'NAME_ASC';
+    private static final String SORT_NAME_DESC = 'NAME_DESC';
+    private static final String SORT_AMOUNT_DESC = 'AMOUNT_DESC';
+    private static final String SORT_AMOUNT_ASC = 'AMOUNT_ASC';
+    private static final String SORT_CLOSE_ASC = 'CLOSE_ASC';
+    private static final String SORT_CLOSE_DESC = 'CLOSE_DESC';
     private static final Map<String, String> SORT_KEYS = new Map<String, String>{
         'priority high to low' => SORT_PRIORITY_DESC, 'priority desc' => SORT_PRIORITY_DESC, 'high to low' => SORT_PRIORITY_DESC,
         'priority low to high' => SORT_PRIORITY_ASC, 'priority asc' => SORT_PRIORITY_ASC, 'low to high' => SORT_PRIORITY_ASC,
-        'newest' => SORT_NEWEST, 'newest first' => SORT_NEWEST, 'oldest' => SORT_OLDEST, 'oldest first' => SORT_OLDEST
+        'newest' => SORT_NEWEST, 'newest first' => SORT_NEWEST, 'oldest' => SORT_OLDEST, 'oldest first' => SORT_OLDEST,
+        'name a to z' => SORT_NAME_ASC, 'name asc' => SORT_NAME_ASC, 'a to z' => SORT_NAME_ASC,
+        'name z to a' => SORT_NAME_DESC, 'name desc' => SORT_NAME_DESC, 'z to a' => SORT_NAME_DESC,
+        'amount high to low' => SORT_AMOUNT_DESC, 'amount desc' => SORT_AMOUNT_DESC,
+        'amount low to high' => SORT_AMOUNT_ASC, 'amount asc' => SORT_AMOUNT_ASC,
+        'close date soonest' => SORT_CLOSE_ASC, 'close date asc' => SORT_CLOSE_ASC,
+        'close date latest' => SORT_CLOSE_DESC, 'close date desc' => SORT_CLOSE_DESC
     };
     // Words shown to the user for each sort key.
     private static final Map<String, String> SORT_LABELS = new Map<String, String>{
         SORT_PRIORITY_DESC => 'priority, high to low', SORT_PRIORITY_ASC => 'priority, low to high',
-        SORT_NEWEST => 'newest first', SORT_OLDEST => 'oldest first'
+        SORT_NEWEST => 'newest first', SORT_OLDEST => 'oldest first',
+        SORT_NAME_ASC => 'name, A to Z', SORT_NAME_DESC => 'name, Z to A',
+        SORT_AMOUNT_DESC => 'amount, high to low', SORT_AMOUNT_ASC => 'amount, low to high',
+        SORT_CLOSE_ASC => 'close date, soonest first', SORT_CLOSE_DESC => 'close date, latest first'
     };
+    // Which sort keys each table accepts; any other key leaves that table in its default order.
+    private static final Map<String, Set<String>> SORTS_FOR = new Map<String, Set<String>>{
+        'Case' => new Set<String>{ SORT_PRIORITY_DESC, SORT_PRIORITY_ASC, SORT_NEWEST, SORT_OLDEST },
+        'Contact' => new Set<String>{ SORT_NAME_ASC, SORT_NAME_DESC, SORT_NEWEST, SORT_OLDEST },
+        'Opportunity' => new Set<String>{ SORT_AMOUNT_DESC, SORT_AMOUNT_ASC, SORT_CLOSE_ASC, SORT_CLOSE_DESC, SORT_NAME_ASC, SORT_NAME_DESC, SORT_NEWEST, SORT_OLDEST }
+    };
+    // Sortable field per key (null = by Created Date, or by the Flow's created-date order).
+    private static final Map<String, String> SORT_FIELDS = new Map<String, String>{
+        SORT_NAME_ASC => 'Name', SORT_NAME_DESC => 'Name', SORT_AMOUNT_DESC => 'Amount', SORT_AMOUNT_ASC => 'Amount',
+        SORT_CLOSE_ASC => 'CloseDate', SORT_CLOSE_DESC => 'CloseDate'
+    };
+    private static final Set<String> DESCENDING_SORTS = new Set<String>{ SORT_NAME_DESC, SORT_AMOUNT_DESC, SORT_CLOSE_DESC };
+    private static final String PRIORITY_ERROR = 'Priority must be one or more of: ';
 
     private static final Map<String, String> PLURAL = new Map<String, String>{
         'Account' => 'Accounts', 'Contact' => 'Contacts', 'Opportunity' => 'Opportunities', 'Case' => 'Cases'
@@ -188,8 +221,10 @@ public with sharing class Record360CardService {
         public String listStatus;
         @InvocableVariable(label='Related Only' description='Accounts only: Cases, Contacts or Opportunities to show just that related table under the Account name, without the Account details or other tables. Leave blank for the full card.')
         public String relatedOnly;
-        @InvocableVariable(label='Sort By' description='Case tables only: Priority High to Low, Priority Low to High, Newest or Oldest. Leave blank for the default order.')
+        @InvocableVariable(label='Sort By' description='Cases: Priority High to Low, Priority Low to High, Newest or Oldest. Contacts: Name A to Z, Name Z to A, Newest or Oldest. Opportunities: Amount High to Low, Amount Low to High, Close Date Soonest, Close Date Latest, Name A to Z, Name Z to A, Newest or Oldest. Leave blank for the default order.')
         public String sortBy;
+        @InvocableVariable(label='Priority Filter' description='Cases only: one or more Case priorities, comma separated (for example High, or High, Medium). Only Cases with these priorities are shown and counted. Leave blank for every priority.')
+        public String priorityFilter;
         @InvocableVariable(label='Only My Cases' description='Cases only, with List Status: true to list only Cases owned by the signed-in user.')
         public Boolean onlyMine;
     }
@@ -244,9 +279,16 @@ public with sharing class Record360CardService {
             return messageResponse(objectName, STATUS_NEEDS_INPUT, 'This action supports Account, Contact, Opportunity and Case only.', 0);
         }
 
+        // Priority filter: blank = every priority; any unknown value is refused, never guessed.
+        Set<String> priorities = priorityValues(req.priorityFilter);
+        if (priorities != null && priorities.isEmpty()) {
+            return messageResponse(objectName, STATUS_NEEDS_INPUT,
+                PRIORITY_ERROR + String.join(new List<String>(priorityRank().keySet()), ', ') + '. Ask the user which priority they mean.', 0);
+        }
+
         // A status list ("my open Cases") is not a search: it has its own Flow.
         if (CASE_OBJECT.equals(objectName) && String.isNotBlank(req.listStatus)) {
-            return caseListResponse(req.listStatus, req.onlyMine == true, sortKey(req.sortBy));
+            return caseListResponse(req.listStatus, req.onlyMine == true, sortKey(req.sortBy), priorities);
         }
 
         // The Flow does every lookup; this class only reads its outputs.
@@ -260,7 +302,7 @@ public with sharing class Record360CardService {
         SObject mainRecord = (SObject) interview.getVariableValue('varR_Main');
 
         if (STATUS_OK.equals(flowMessage) && mainRecord != null) {
-            return mainRecordResponse(objectName, mainRecord, interview, req.mainRecordOnly == true, req.relatedOnly, sortKey(req.sortBy));
+            return mainRecordResponse(objectName, mainRecord, interview, req.mainRecordOnly == true, req.relatedOnly, sortKey(req.sortBy), priorities);
         }
 
         List<SObject> matches = toList(interview.getVariableValue('varR_Matches'));
@@ -273,7 +315,7 @@ public with sharing class Record360CardService {
     }
 
     /** Card for one main record, with its related sections unless mainRecordOnly is true. */
-    private static Response mainRecordResponse(String objectName, SObject mainRecord, Flow.Interview interview, Boolean mainRecordOnly, String relatedOnly, String sortKey) {
+    private static Response mainRecordResponse(String objectName, SObject mainRecord, Flow.Interview interview, Boolean mainRecordOnly, String relatedOnly, String sortKey, Set<String> priorities) {
         SObject visibleMain = stripOne(mainRecord);
 
         // "Cases for <Account>": only that related table, under the Account name, with no details.
@@ -295,10 +337,15 @@ public with sharing class Record360CardService {
                 continue;
             }
             List<SObject> records = toList(interview.getVariableValue(related[0]));
-            // Only the Cases table can be re-ordered; other tables keep the Flow's order.
             String title = PLURAL.get(related[1]);
-            if (CASE_OBJECT.equals(related[1]) && sortKey != null) {
-                records = sortCases(records, sortKey);
+            // The priority filter applies to the Cases table only, before it is counted.
+            if (CASE_OBJECT.equals(related[1]) && priorities != null) {
+                records = filterByPriority(records, priorities);
+                title = priorityText(priorities) + ' ' + title;
+            }
+            // Each table accepts only its own sort keys; others keep the Flow's order.
+            if (sortKey != null && SORTS_FOR.get(related[1]).contains(sortKey)) {
+                records = sortRows(records, sortKey);
                 title += ' (' + SORT_LABELS.get(sortKey) + ')';
             }
             Record360Section section = toSection(related[1], title, records);
@@ -344,9 +391,10 @@ public with sharing class Record360CardService {
     Parameters: listStatus - Open, Closed, In Progress or All (any case)
                 onlyMine   - true for the user's own Cases only
                 sortKey    - a SORT_* key, or null for newest first
+                priorities - Case priorities to keep, or null for every priority
     Returns:  LIST card, or a message card when nothing is listed
     *****************************************************************/
-    private static Response caseListResponse(String listStatus, Boolean onlyMine, String sortKey) {
+    private static Response caseListResponse(String listStatus, Boolean onlyMine, String sortKey, Set<String> priorities) {
         String statusGroup = LIST_GROUPS.get(listStatus.trim().toLowerCase());
         if (statusGroup == null) {
             return messageResponse(CASE_OBJECT, STATUS_NEEDS_INPUT,
@@ -357,12 +405,19 @@ public with sharing class Record360CardService {
             new Map<String, Object>{ 'statusGroup' => statusGroup, 'onlyMine' => onlyMine });
         interview.start();
         List<SObject> visible = strip(toList(interview.getVariableValue('varR_Matches')));
+        // Filtered before counting, so the count is only the Cases with those priorities.
+        if (priorities != null) {
+            visible = filterByPriority(visible, priorities);
+        }
         // Sorted before the row cap, so the card shows the first Cases in the asked order.
-        if (sortKey != null) {
-            visible = sortCases(visible, sortKey);
+        if (sortKey != null && SORTS_FOR.get(CASE_OBJECT).contains(sortKey)) {
+            visible = sortRows(visible, sortKey);
+        } else {
+            sortKey = null;
         }
 
-        String scope = (onlyMine ? 'your ' : '') + (statusGroup == 'All' ? '' : statusGroup.toLowerCase() + ' ');
+        String scope = (onlyMine ? 'your ' : '') + (statusGroup == 'All' ? '' : statusGroup.toLowerCase() + ' ')
+            + (priorities == null ? '' : priorityText(priorities) + ' ');
         String described = statusGroup == 'In Progress' ? ' (status Working or Escalated)' : '';
         if (visible.isEmpty()) {
             String none = onlyMine
@@ -412,22 +467,77 @@ public with sharing class Record360CardService {
     }
 
     /*****************************************************************
-    Purpose:  Re-orders Case records in memory (no query). Priority
-              rank follows the org's Priority picklist order (first
-              value = highest); blank or unknown priorities go last.
-              Ties are broken by Created Date, newest first.
-    Parameters: records - Cases from the Flow; sortKey - a SORT_* key
+    Purpose:  Reads the priorityFilter input against the org's Case
+              Priority picklist (any case, comma or "and" separated).
+    Parameters: priorityFilter - for example "High" or "High, Medium"
+    Returns:  null when blank (no filter); an empty set when any value
+              is not a Priority (the caller asks the user); otherwise the
+              picklist values to keep
+    *****************************************************************/
+    private static Set<String> priorityValues(String priorityFilter) {
+        if (String.isBlank(priorityFilter)) {
+            return null;
+        }
+        Map<String, String> byLowerCase = new Map<String, String>();
+        for (String value : priorityRank().keySet()) {
+            byLowerCase.put(value.toLowerCase(), value);
+        }
+        Set<String> values = new Set<String>();
+        for (String part : priorityFilter.toLowerCase().replace(' and ', ',').replace(' or ', ',').split('[,;/]')) {
+            String word = part.trim().removeEnd(' priority').trim();
+            if (String.isBlank(word)) {
+                continue;
+            }
+            if (!byLowerCase.containsKey(word)) {
+                return new Set<String>();
+            }
+            values.add(byLowerCase.get(word));
+        }
+        return values;
+    }
+
+    /** Cases whose Priority is one of the given values, in their current order. */
+    private static List<SObject> filterByPriority(List<SObject> records, Set<String> priorities) {
+        List<SObject> kept = new List<SObject>();
+        for (SObject record : records) {
+            Object priority = record.getPopulatedFieldsAsMap().get('Priority');
+            if (priority != null && priorities.contains(String.valueOf(priority))) {
+                kept.add(record);
+            }
+        }
+        return kept;
+    }
+
+    /** "High priority" or "High or Medium priority", in picklist order. */
+    private static String priorityText(Set<String> priorities) {
+        List<String> ordered = new List<String>();
+        for (String value : priorityRank().keySet()) {
+            if (priorities.contains(value)) {
+                ordered.add(value);
+            }
+        }
+        return String.join(ordered, ' or ') + ' priority';
+    }
+
+    /*****************************************************************
+    Purpose:  Re-orders records in memory (no query). Priority rank
+              follows the org's Priority picklist order (first value =
+              highest). Blank values go last in every direction. Newest /
+              Oldest use Created Date when the record has it, otherwise the
+              Flow's order (the Flows return records oldest first). Final
+              ties keep the Flow's order.
+    Parameters: records - records from the Flow; sortKey - a SORT_* key
     Returns:  a new sorted list
     *****************************************************************/
-    private static List<SObject> sortCases(List<SObject> records, String sortKey) {
+    private static List<SObject> sortRows(List<SObject> records, String sortKey) {
         Map<String, Integer> rank = priorityRank();
-        List<CaseSortItem> items = new List<CaseSortItem>();
+        List<RowSortItem> items = new List<RowSortItem>();
         for (SObject record : records) {
-            items.add(new CaseSortItem(record, sortKey, rank));
+            items.add(new RowSortItem(record, sortKey, rank, items.size()));
         }
         items.sort();
         List<SObject> sorted = new List<SObject>();
-        for (CaseSortItem item : items) {
+        for (RowSortItem item : items) {
             sorted.add(item.record);
         }
         return sorted;
@@ -442,49 +552,86 @@ public with sharing class Record360CardService {
         return rank;
     }
 
-    /** One Case with its sort order; compareTo returns a negative number when this comes first. */
-    private class CaseSortItem implements Comparable {
+    /** One record with its sort order; compareTo returns a negative number when this comes first. */
+    private class RowSortItem implements Comparable {
         private final SObject record;
         private final String sortKey;
+        private final Integer position;
         private final Integer priorityPosition;
         private final Long createdTime;
+        private final Object sortValue;
 
-        CaseSortItem(SObject record, String sortKey, Map<String, Integer> rank) {
+        RowSortItem(SObject record, String sortKey, Map<String, Integer> rank, Integer position) {
             this.record = record;
             this.sortKey = sortKey;
-            Object priority = record.getPopulatedFieldsAsMap().get('Priority');
-            Integer position = priority == null ? null : rank.get(String.valueOf(priority));
-            // Blank or unknown priorities sort after every known one, in both directions.
-            this.priorityPosition = position;
-            Object created = record.getPopulatedFieldsAsMap().get('CreatedDate');
-            this.createdTime = created == null ? 0 : ((Datetime) created).getTime();
+            this.position = position;
+            Map<String, Object> fields = record.getPopulatedFieldsAsMap();
+            Object priority = fields.get('Priority');
+            this.priorityPosition = priority == null ? null : rank.get(String.valueOf(priority));
+            Object created = fields.get('CreatedDate');
+            this.createdTime = created == null ? null : ((Datetime) created).getTime();
+            String field = SORT_FIELDS.get(sortKey);
+            Object value = field == null ? null : fields.get(field);
+            // Names compare without regard to case.
+            this.sortValue = value instanceof String ? (Object) ((String) value).toLowerCase() : value;
         }
 
         public Integer compareTo(Object other) {
-            CaseSortItem that = (CaseSortItem) other;
+            RowSortItem that = (RowSortItem) other;
+            Integer result = 0;
             if (sortKey == SORT_PRIORITY_DESC || sortKey == SORT_PRIORITY_ASC) {
-                Integer byPriority = comparePriority(that);
-                if (byPriority != 0) {
-                    return byPriority;
+                result = compareValues(priorityPosition, that.priorityPosition, sortKey == SORT_PRIORITY_ASC);
+                if (result == 0) {
+                    result = compareCreated(that, true);
                 }
+            } else if (sortKey == SORT_NEWEST || sortKey == SORT_OLDEST) {
+                result = compareCreated(that, sortKey == SORT_NEWEST);
+            } else {
+                result = compareValues(sortValue, that.sortValue, DESCENDING_SORTS.contains(sortKey));
             }
-            Integer byDate = createdTime == that.createdTime ? 0 : (createdTime > that.createdTime ? -1 : 1);
-            return sortKey == SORT_OLDEST ? -byDate : byDate;
+            return result != 0 ? result : position - that.position;
         }
 
-        private Integer comparePriority(CaseSortItem that) {
-            if (priorityPosition == that.priorityPosition) {
-                return 0;
+        /** By Created Date, or by Flow position (oldest first) when either record lacks it. */
+        private Integer compareCreated(RowSortItem that, Boolean newestFirst) {
+            Integer oldestFirst;
+            if (createdTime != null && that.createdTime != null) {
+                oldestFirst = createdTime == that.createdTime ? 0 : (createdTime < that.createdTime ? -1 : 1);
+            } else {
+                oldestFirst = position - that.position;
             }
-            if (priorityPosition == null) {
-                return 1;
-            }
-            if (that.priorityPosition == null) {
-                return -1;
-            }
-            Integer diff = priorityPosition - that.priorityPosition;
-            return sortKey == SORT_PRIORITY_DESC ? diff : -diff;
+            return newestFirst ? -oldestFirst : oldestFirst;
         }
+    }
+
+    /** Compares two values of the same type; blanks always go last. */
+    private static Integer compareValues(Object left, Object right, Boolean descending) {
+        if (left == null && right == null) {
+            return 0;
+        }
+        if (left == null) {
+            return 1;
+        }
+        if (right == null) {
+            return -1;
+        }
+        Integer result;
+        if (left instanceof Integer) {
+            result = (Integer) left - (Integer) right;
+        } else if (left instanceof Decimal) {
+            Decimal l = (Decimal) left;
+            Decimal r = (Decimal) right;
+            result = l == r ? 0 : (l < r ? -1 : 1);
+        } else if (left instanceof Date) {
+            Date l = (Date) left;
+            Date r = (Date) right;
+            result = l == r ? 0 : (l < r ? -1 : 1);
+        } else {
+            String l = String.valueOf(left);
+            String r = String.valueOf(right);
+            result = l == r ? 0 : (l < r ? -1 : 1);
+        }
+        return descending ? -result : result;
     }
 
     /** Card and response that only carry a message (no input, nothing found, error). */
