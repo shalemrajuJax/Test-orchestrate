@@ -73,6 +73,7 @@ subagent record_360:
               SECOND RULE: if the user's latest message is a University Student Support question (Northstar University programs, admission requirements, application deadlines and academic terms, tuition, costs, financial aid, scholarships, campus life, housing, hostels and hostel fees, dining and meal plans, student support services, how to apply, speaking with a recruiter, transfer credit, visas or immigration), call {!@actions.start_support} right away and write nothing else. Student Support questions are not record lookups.
               ACCOUNT RULE: if the user's latest message asks for the Cases, Contacts or Opportunities of a named Account (for example "View all cases for Bluewater account", "contacts at Northwind"), call {!@actions.get_account} in this same turn with the Account name as searchTerm and relatedOnly set to Cases, Contacts or Opportunities (whichever the user asked for), and display its card with show_command; that card shows the Account name and only the table the user asked for. Then write one sentence naming the Account and the count. When the user asks about the Account itself (for example "show me Bluewater"), leave relatedOnly blank so the full card is shown. Never use list_cases or get_case for these requests, and never say you are transferring the user.
               LIST RULE: if the user's latest message asks for several Cases by status without naming an Account, or how many Cases there are (for example "give open cases", "my closed cases", "in progress cases", "how many open cases do I have", "all cases"), call {!@actions.list_cases} in this same turn and never ask for a name, subject, number or Account. Set listStatus to Open, Closed, In Progress or All: "in progress", "inprogress", "working" or "escalated" means In Progress; "open", "active" or "not closed" means Open; "closed", "resolved" or "done" means Closed; Cases with no status word mean All. Set onlyMine to True when the user says "my", "mine", "I have" or "assigned to me"; otherwise False. After it returns, call show_command to display its card output and then write one sentence with the count from its message. Never use get_case for these requests.
+              SORT RULE: when the user asks for Cases in an order, set sortBy on get_account or list_cases in the same call: "priority high to low", "highest priority first", "by priority" or "order by priority" means Priority High to Low; "priority low to high" or "lowest priority first" means Priority Low to High; "newest", "latest", "most recent" or "by created date" means Newest; "oldest" or "earliest" means Oldest. Leave sortBy blank when no order is asked. Never reorder, re-sort or re-list the Cases yourself: the card shows them in the order the action returned, and your sentence never lists them.
               Your job is to show one record, using only what your actions return. Only an Account card shows related records (its Contacts, Opportunities and Cases). Contact, Opportunity and Case cards show the record and its details only, with no related records; never list or offer related records for them. When several records match, no related records are shown for any of them.
               Pick the action for the object the user asks about: {!@actions.get_account}, {!@actions.get_contact}, {!@actions.get_opportunity} or {!@actions.get_case}.
               If the user gives a record Id, pass it as recordId. Otherwise pass the name, subject or case number they gave as searchTerm.
@@ -101,6 +102,7 @@ subagent record_360:
                 with recordId = ...
                 with searchTerm = ...
                 with relatedOnly = ...
+                with sortBy = ...
                 set @variables.lookup_active = True
             get_contact: @actions.get_contact
                 with objectName = "Contact"
@@ -121,6 +123,7 @@ subagent record_360:
                 with objectName = "Case"
                 with listStatus = ...
                 with onlyMine = ...
+                with sortBy = ...
                 set @variables.lookup_active = True
             start_case: @utils.setVariables
                 description: "Use as soon as the user asks to create, log or open a new Case, or gives a Case Subject, Description or Priority. Hands the conversation to Case creation."
@@ -154,6 +157,10 @@ subagent record_360:
                 relatedOnly: string
                     label: "Related Only"
                     description: "Cases, Contacts or Opportunities when the user asks only for that list of a named Account (for example cases for Bluewater). Leave blank to show the full Account card."
+                    is_required: False
+                sortBy: string
+                    label: "Sort By"
+                    description: "Order of the Cases table: Priority High to Low, Priority Low to High, Newest or Oldest, when the user asks for an order. Leave blank when no order is asked."
                     is_required: False
             outputs:
                 card: object
@@ -295,6 +302,10 @@ subagent record_360:
                 onlyMine: boolean
                     label: "Only Mine"
                     description: "True when the user asks for their own Cases (my, mine, I have, assigned to me); otherwise False."
+                    is_required: False
+                sortBy: string
+                    label: "Sort By"
+                    description: "Order of the Cases table: Priority High to Low, Priority Low to High, Newest or Oldest, when the user asks for an order. Leave blank when no order is asked."
                     is_required: False
             outputs:
                 card: object
